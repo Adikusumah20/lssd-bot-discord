@@ -1,55 +1,25 @@
 
 require('dotenv').config();
 
-const path = require('path');
-const express = require('express');
-
 const {
     Client,
     GatewayIntentBits,
-    ActivityType,
-    EmbedBuilder
+    ActivityType
 } = require('discord.js');
 
-// ==========================================
-// CONFIGURATION
-// ==========================================
+const setupUploader = require('./upload');
 
-const CONFIG = {
-    PORT: process.env.PORT || 3000,
-    HOST: '0.0.0.0',
+const TOKEN = process.env.TOKEN;
 
-    IMAGE_CHANNEL_ID: '1197723756701950032',
-
-    MAX_IMAGE_SIZE: 10 * 1024 * 1024,
-
-    MAX_RETRIES: 3,
-    RETRY_DELAY: 5000,
-
-    STATUS_INTERVAL: 15000,
-    HEARTBEAT_INTERVAL: 30000
-};
-
-const STATUSES = [
-    'sheriff.los-santos.net',
-    'A Tradition of Service'
-];
-
-// ==========================================
-// ENVIRONMENT VALIDATION
-// ==========================================
-
-if (!process.env.TOKEN) {
-    throw new Error('Missing TOKEN in environment variables.');
+if (!TOKEN) {
+    console.error('[LSSD STATUS] TOKEN tidak ditemukan di file .env');
+    process.exit(1);
 }
 
-if (!process.env.IMGUR_CLIENT_ID) {
-    throw new Error('Missing IMGUR_CLIENT_ID in environment variables.');
+if (typeof setupUploader !== 'function') {
+    console.error('[LSSD STATUS] upload.js tidak mengekspor setupUploader dengan benar.');
+    process.exit(1);
 }
-
-// ==========================================
-// DISCORD CLIENT
-// ==========================================
 
 const client = new Client({
     intents: [
@@ -59,369 +29,127 @@ const client = new Client({
     ]
 });
 
-// ==========================================
-// EXPRESS WEB SERVER
-// ==========================================
+// ==================================================
+// CONNECT IMAGE UPLOADER
+// ==================================================
 
-const app = express();
+setupUploader(client);
 
-app.get('/', (req, res) => {
-    res.sendFile(path.join(__dirname, 'index.html'));
-});
-
-app.listen(CONFIG.PORT, CONFIG.HOST, () => {
-    console.log(`[WEB] SHIVA website running on port ${CONFIG.PORT}`);
-});
-
-// ==========================================
-// UTILITY
-// ==========================================
-
-function delay(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-function formatFileSize(bytes) {
-    return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
-}
-
-// ==========================================
+// ==================================================
 // STATUS ROTATION
-// ==========================================
+// ==================================================
+
+const STATUSES = [
+    'sheriff.los-santos.net',
+    'A Tradition of Service'
+];
+
+const STATUS_INTERVAL = 15_000;
 
 let statusIndex = 0;
+let statusTimer = null;
 
 function updateStatus() {
     if (!client.user) return;
 
-    const status = STATUSES[statusIndex];
-
-    client.user.setPresence({
-        activities: [{
-            name: 'SHIVA',
-            type: ActivityType.Custom,
-            state: status
-        }],
-        status: 'online'
-    });
-
-    statusIndex = (statusIndex + 1) % STATUSES.length;
-}
-
-// ==========================================
-// HEARTBEAT
-// ==========================================
-
-function startHeartbeat() {
-    setInterval(() => {
-        console.log(
-            `[HEARTBEAT] SHIVA is online - ${new Date().toISOString()}`
-        );
-    }, CONFIG.HEARTBEAT_INTERVAL);
-}
-
-// ==========================================
-// IMAGE DETECTION
-// ==========================================
-
-function isImage(attachment) {
-    const imageExtensions = /\.(png|jpe?g|gif|webp|bmp)$/i;
-
-    return (
-        attachment.contentType?.startsWith('image/') ||
-        imageExtensions.test(attachment.name || '')
-    );
-}
-
-// ==========================================
-// DOWNLOAD IMAGE
-// ==========================================
-
-async function downloadImage(url, filename) {
-    const response = await fetch(url);
-
-    if (!response.ok || !response.body) {
-        throw new Error(`Image download failed: HTTP ${response.status}`);
-    }
-
-    const contentType = response.headers.get('content-type') || '';
-
-    if (!contentType.startsWith('image/')) {
-        throw new Error('Invalid image content type.');
-    }
-
-    const contentLength = Number(
-        response.headers.get('content-length') || 0
-    );
-
-    if (contentLength > CONFIG.MAX_IMAGE_SIZE) {
-        throw new Error('Image exceeds the 10 MB size limit.');
-    }
-
-    const reader = response.body.getReader();
-    const chunks = [];
-    let totalSize = 0;
+    const currentStatus = STATUSES[statusIndex];
 
     try {
-        while (true) {
-            const { done, value } = await reader.read();
+        client.user.setPresence({
+            status: 'online',
+            activities: [
+                {
+                    name: 'Custom Status',
+                    type: ActivityType.Custom,
+                    state: currentStatus
+                }
+            ]
+        });
 
-            if (done) break;
+        console.log(`[LSSD STATUS] Status updated: ${currentStatus}`);
 
-            totalSize += value.length;
-
-            if (totalSize > CONFIG.MAX_IMAGE_SIZE) {
-                await reader.cancel();
-                throw new Error('Image exceeds the 10 MB size limit.');
-            }
-
-            chunks.push(value);
-        }
-    } finally {
-        reader.releaseLock();
+        statusIndex = (statusIndex + 1) % STATUSES.length;
+    } catch (error) {
+        console.error('[LSSD STATUS] Failed to update status:', error);
     }
-
-    const buffer = Buffer.concat(chunks, totalSize);
-
-    return new Blob([buffer], {
-        type: contentType
-    });
 }
 
-// ==========================================
-// IMGUR UPLOAD
-// ==========================================
-
-async function uploadToImgur(imageBlob, filename) {
-    for (
-        let attempt = 1;
-        attempt <= CONFIG.MAX_RETRIES;
-        attempt++
-    ) {
-        const form = new FormData();
-
-        form.append('image', imageBlob, filename);
-
-        let response;
-        let result;
-
-        try {
-            response = await fetch('https://api.imgur.com/3/image', {
-                method: 'POST',
-                headers: {
-                    Authorization: `Client-ID ${process.env.IMGUR_CLIENT_ID}`
-                },
-                body: form
-            });
-
-            result = await response.json().catch(() => null);
-
-        } catch (error) {
-            if (attempt === CONFIG.MAX_RETRIES) {
-                throw new Error(`Imgur connection failed: ${error.message}`);
-            }
-
-            console.warn(
-                `[IMGUR] Connection error. Retry ${attempt}/${CONFIG.MAX_RETRIES}.`
-            );
-
-            await delay(CONFIG.RETRY_DELAY * attempt);
-            continue;
-        }
-
-        if (
-            response.ok &&
-            result?.success &&
-            result?.data?.link
-        ) {
-            return result.data.link;
-        }
-
-        const errorMessage =
-            typeof result?.data?.error === 'string'
-                ? result.data.error
-                : `HTTP ${response.status}`;
-
-        const temporaryError =
-            response.status === 429 ||
-            response.status >= 500 ||
-            /over capacity|temporarily unavailable/i.test(errorMessage);
-
-        if (!temporaryError || attempt === CONFIG.MAX_RETRIES) {
-            throw new Error(errorMessage);
-        }
-
-        console.warn(
-            `[IMGUR] ${errorMessage}. Retry ${attempt}/${CONFIG.MAX_RETRIES}.`
-        );
-
-        await delay(CONFIG.RETRY_DELAY * attempt);
-    }
-
-    throw new Error('Imgur upload failed after all retries.');
-}
-
-// ==========================================
-// SUCCESS EMBED
-// ==========================================
-
-function createImageEmbed(message, attachment, imageUrl) {
-    return new EmbedBuilder()
-        .setColor(0xE66A91)
-        .setTitle('Image Successfully Uploaded')
-        .setDescription(
-            `**Uploaded by:** ${message.author.tag}\n` +
-            `**Filename:** ${attachment.name || 'Unknown'}\n` +
-            `**File size:** ${formatFileSize(attachment.size)}\n\n` +
-            `[View Image on Imgur](${imageUrl})`
-        )
-        .setImage(imageUrl)
-        .setFooter({
-            text: 'SHIVA • Automatic Imgur Upload'
-        })
-        .setTimestamp();
-}
-
-// ==========================================
-// FAILURE EMBED
-// ==========================================
-
-function createFailureEmbed(attachment) {
-    return new EmbedBuilder()
-        .setColor(0xE74C3C)
-        .setTitle('Image Upload Failed')
-        .setDescription(
-            `We couldn't upload **${attachment.name || 'your image'}** to Imgur.\n\n` +
-            'Imgur may be temporarily unavailable or experiencing high traffic. ' +
-            'Please try again in a few moments.'
-        )
-        .setFooter({
-            text: 'SHIVA • Automatic Image Upload'
-        })
-        .setTimestamp();
-}
-
-// ==========================================
-// MESSAGE HANDLER
-// ==========================================
-
-client.on('messageCreate', async (message) => {
-    if (message.author.bot || !message.guild) return;
-
-    if (message.channelId !== CONFIG.IMAGE_CHANNEL_ID) return;
-
-    const attachments = [...message.attachments.values()]
-        .filter(isImage);
-
-    if (attachments.length === 0) return;
-
-    const successEmbeds = [];
-
-    for (const attachment of attachments) {
-        try {
-            console.log(
-                `[IMGUR] Processing: ${attachment.name || 'image'}`
-            );
-
-            const imageBlob = await downloadImage(
-                attachment.url,
-                attachment.name || 'image'
-            );
-
-            const imageUrl = await uploadToImgur(
-                imageBlob,
-                attachment.name || 'image'
-            );
-
-            successEmbeds.push(
-                createImageEmbed(message, attachment, imageUrl)
-            );
-
-            console.log(`[IMGUR] Uploaded successfully: ${imageUrl}`);
-
-        } catch (error) {
-            console.error(
-                `[IMGUR] Failed to upload ${attachment.name || 'image'}:`,
-                error.message
-            );
-
-            try {
-                await message.channel.send({
-                    embeds: [
-                        createFailureEmbed(attachment)
-                    ]
-                });
-
-            } catch (sendError) {
-                console.error(
-                    '[DISCORD] Failed to send failure notification:',
-                    sendError.message
-                );
-            }
-        }
-    }
-
-    // Discord allows up to 10 embeds per message.
-
-    for (let i = 0; i < successEmbeds.length; i += 10) {
-        const batch = successEmbeds.slice(i, i + 10);
-
-        try {
-            await message.channel.send({
-                embeds: batch
-            });
-
-        } catch (error) {
-            console.error(
-                '[DISCORD] Failed to send success embeds:',
-                error.message
-            );
-        }
-    }
-});
-
-// ==========================================
-// BOT READY
-// ==========================================
+// ==================================================
+// DISCORD READY
+// ==================================================
 
 client.once('ready', () => {
-    console.log('====================================');
-    console.log(`SHIVA is online as ${client.user.tag}`);
-    console.log(`Image Channel: ${CONFIG.IMAGE_CHANNEL_ID}`);
-    console.log('====================================');
+    console.log(`[LSSD STATUS] Logged in as ${client.user.tag}`);
 
     updateStatus();
 
-    setInterval(
+    statusTimer = setInterval(
         updateStatus,
-        CONFIG.STATUS_INTERVAL
+        STATUS_INTERVAL
     );
 
-    startHeartbeat();
+    console.log('[LSSD STATUS] Automatic rotation enabled.');
+    console.log('[LSSD] Image uploader connected.');
 });
 
-// ==========================================
+// ==================================================
 // ERROR HANDLING
-// ==========================================
+// ==================================================
 
 client.on('error', (error) => {
-    console.error('[DISCORD ERROR]', error);
+    console.error('[LSSD STATUS] Discord client error:', error);
 });
 
-process.on('unhandledRejection', (error) => {
-    console.error('[UNHANDLED REJECTION]', error);
+client.on('shardError', (error) => {
+    console.error('[LSSD STATUS] Gateway connection error:', error);
 });
 
-process.on('uncaughtException', (error) => {
-    console.error('[UNCAUGHT EXCEPTION]', error);
-    process.exit(1);
-});
+// ==================================================
+// SHUTDOWN
+// ==================================================
 
-// ==========================================
+let shuttingDown = false;
+
+function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+
+    console.log(`[LSSD STATUS] Received ${signal}. Shutting down...`);
+
+    if (statusTimer) {
+        clearInterval(statusTimer);
+        statusTimer = null;
+    }
+
+    client.destroy();
+
+    const forceExit = setTimeout(() => {
+        console.error('[LSSD] Forced shutdown after timeout.');
+        process.exit(1);
+    }, 5000);
+
+    forceExit.unref();
+
+    setupUploader.close(() => {
+        clearTimeout(forceExit);
+        console.log('[LSSD] Shutdown completed.');
+        process.exit(0);
+    });
+}
+
+process.once('SIGINT', () => shutdown('SIGINT'));
+process.once('SIGTERM', () => shutdown('SIGTERM'));
+
+// ==================================================
 // LOGIN
-// ==========================================
+// ==================================================
 
-client.login(process.env.TOKEN).catch((error) => {
-    console.error('[LOGIN ERROR]', error);
-    process.exit(1);
+client.login(TOKEN).catch((error) => {
+    console.error('[LSSD STATUS] Login failed:', error);
+
+    client.destroy();
+
+    setupUploader.close(() => {
+        process.exit(1);
+    });
 });

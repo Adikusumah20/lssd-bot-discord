@@ -1,155 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LSSD Image Uploader</title>
 
-require('dotenv').config();
+<style>
+        * {
+            box-sizing: border-box;
+        }
 
-const {
-    Client,
-    GatewayIntentBits,
-    ActivityType
-} = require('discord.js');
+body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #111315;
+            color: #f5f5f5;
+            font-family: Arial, sans-serif;
+        }
 
-const setupUploader = require('./upload');
+.container {
+            width: min(90%, 480px);
+            padding: 36px;
+            text-align: center;
+            background: #1c2024;
+            border: 1px solid #80683e;
+            border-radius: 12px;
+        }
 
-const TOKEN = process.env.TOKEN;
+h1 {
+            margin-bottom: 10px;
+            color: #c6a15b;
+            font-size: 24px;
+        }
 
-if (!TOKEN) {
-    console.error('[LSSD STATUS] TOKEN tidak ditemukan di file .env');
-    process.exit(1);
-}
+p {
+            color: #c5c5c5;
+            line-height: 1.6;
+        }
 
-if (typeof setupUploader !== 'function') {
-    console.error('[LSSD STATUS] upload.js tidak mengekspor setupUploader dengan benar.');
-    process.exit(1);
-}
+.status {
+            display: inline-block;
+            margin-top: 14px;
+            padding: 8px 16px;
+            border-radius: 20px;
+            background: #173d2b;
+            color: #7ee2a8;
+            font-size: 13px;
+        }
 
-const client = new Client({
-    intents: [
-        GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.MessageContent
-    ]
-});
+footer {
+            margin-top: 28px;
+            color: #858585;
+            font-size: 12px;
+        }
+    </style>
+</head>
 
-// ==================================================
-// CONNECT IMAGE UPLOADER
-// ==================================================
+<body>
+    <main class="container">
+        <h1>LOS SANTOS COUNTY SHERIFF'S DEPARTMENT</h1>
 
-setupUploader(client);
+<p>
+            LSSD Image Processing System
+            <br>
+            A Tradition of Service
+        </p>
 
-// ==================================================
-// STATUS ROTATION
-// ==================================================
+        <span class="status">SYSTEM OPERATIONAL</span>
 
-const STATUSES = [
-    'sheriff.los-santos.net',
-    'A Tradition of Service'
-];
-
-const STATUS_INTERVAL = 15_000;
-
-let statusIndex = 0;
-let statusTimer = null;
-
-function updateStatus() {
-    if (!client.user) return;
-
-    const currentStatus = STATUSES[statusIndex];
-
-    try {
-        client.user.setPresence({
-            status: 'online',
-            activities: [
-                {
-                    name: 'Custom Status',
-                    type: ActivityType.Custom,
-                    state: currentStatus
-                }
-            ]
-        });
-
-        console.log(`[LSSD STATUS] Status updated: ${currentStatus}`);
-
-        statusIndex = (statusIndex + 1) % STATUSES.length;
-    } catch (error) {
-        console.error('[LSSD STATUS] Failed to update status:', error);
-    }
-}
-
-// ==================================================
-// DISCORD READY
-// ==================================================
-
-client.once('ready', () => {
-    console.log(`[LSSD STATUS] Logged in as ${client.user.tag}`);
-
-    updateStatus();
-
-    statusTimer = setInterval(
-        updateStatus,
-        STATUS_INTERVAL
-    );
-
-    console.log('[LSSD STATUS] Automatic rotation enabled.');
-    console.log('[LSSD] Image uploader connected.');
-});
-
-// ==================================================
-// ERROR HANDLING
-// ==================================================
-
-client.on('error', (error) => {
-    console.error('[LSSD STATUS] Discord client error:', error);
-});
-
-client.on('shardError', (error) => {
-    console.error('[LSSD STATUS] Gateway connection error:', error);
-});
-
-// ==================================================
-// SHUTDOWN
-// ==================================================
-
-let shuttingDown = false;
-
-function shutdown(signal) {
-    if (shuttingDown) return;
-    shuttingDown = true;
-
-    console.log(`[LSSD STATUS] Received ${signal}. Shutting down...`);
-
-    if (statusTimer) {
-        clearInterval(statusTimer);
-        statusTimer = null;
-    }
-
-    client.destroy();
-
-    const forceExit = setTimeout(() => {
-        console.error('[LSSD] Forced shutdown after timeout.');
-        process.exit(1);
-    }, 5000);
-
-    forceExit.unref();
-
-    setupUploader.close(() => {
-        clearTimeout(forceExit);
-        console.log('[LSSD] Shutdown completed.');
-        process.exit(0);
-    });
-}
-
-process.once('SIGINT', () => shutdown('SIGINT'));
-process.once('SIGTERM', () => shutdown('SIGTERM'));
-
-// ==================================================
-// LOGIN
-// ==================================================
-
-client.login(TOKEN).catch((error) => {
-    console.error('[LSSD STATUS] Login failed:', error);
-
-    client.destroy();
-
-    setupUploader.close(() => {
-        process.exit(1);
-    });
-});
+<footer>
+            LSSD • Official Department System
+        </footer>
+    </main>
+</body>
+</html>
